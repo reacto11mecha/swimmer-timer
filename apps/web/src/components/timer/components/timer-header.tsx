@@ -17,11 +17,11 @@ import {
 	Printer,
 	Search,
 	RefreshCw,
-	Radio,
 	Wrench,
 } from "lucide-react";
 import { useTimerMutations } from "../hooks/use-timer-mutations";
-import { useHardwareTelemetry } from "../hooks/use-hardware-telemetry";
+import { useMqtt } from "@/integrations/mqtt/mqtt-provider";
+import { WatchdogBadge } from "@/components/watchdog-badge";
 
 import type { RaceState, Event, Heat, NextHeat, PendingHeats } from "../types";
 import { formatTime } from "../utils";
@@ -48,19 +48,6 @@ interface Props {
 	};
 }
 
-const getWatchdogStyle = (seconds: number | null) => {
-	if (seconds === null) {
-		return "text-muted-foreground bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700";
-	}
-	if (seconds < 4) {
-		return "text-green-700 dark:text-green-400 bg-green-50 dark:bg-green-950/50 border-green-300 dark:border-green-800";
-	}
-	if (seconds <= 8) {
-		return "text-orange-700 dark:text-orange-400 bg-orange-50 dark:bg-orange-950/50 border-orange-300 dark:border-orange-800";
-	}
-	return "text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-950/50 border-red-300 dark:border-red-800 animate-pulse";
-};
-
 export function TimerHeader({
 	event,
 	heat,
@@ -83,8 +70,9 @@ export function TimerHeader({
 
 	const { handleForceStop, handleResetHardware, handleCloudSync } = handlers;
 
-	const { currentState, isMaintenance, secondsSinceLastMsg } =
-		useHardwareTelemetry();
+	const {
+		telemetry: { currentState, isMaintenance },
+	} = useMqtt();
 
 	return (
 		<Card
@@ -152,21 +140,7 @@ export function TimerHeader({
 								HW: {currentState}
 							</Badge>
 
-							<div
-								className={`flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-xs font-mono font-semibold tabular-nums transition-colors ${getWatchdogStyle(
-									secondsSinceLastMsg,
-								)}`}
-								title="Waktu sejak telemetri terakhir diterima"
-							>
-								<Radio className="w-3 h-3" />
-								<span>
-									{secondsSinceLastMsg !== null
-										? secondsSinceLastMsg > 99.9
-											? ">99s"
-											: `${secondsSinceLastMsg.toFixed(1)}s`
-										: "--.-s"}
-								</span>
-							</div>
+							<WatchdogBadge />
 						</div>
 					</div>
 				</div>

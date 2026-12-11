@@ -1,9 +1,11 @@
+// apps/web/src/integrations/mqtt/mqtt-provider.tsx
 import { createFileRoute } from "@tanstack/react-router";
-import { useState, useEffect, useRef } from "react";
-import mqtt from "mqtt";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useMutation } from "@tanstack/react-query";
 import { printTest } from "@/server/print.functions";
+import { useMqtt } from "@/integrations/mqtt/mqtt-provider";
+import { WatchdogBadge } from "@/components/watchdog-badge";
 
 import {
 	Card,
@@ -25,16 +27,15 @@ import {
 } from "@/components/ui/table";
 import {
 	Cpu,
-	Wifi,
+	Cable,
 	Terminal,
 	RefreshCw,
-	Signal,
-	SignalHigh,
-	SignalMedium,
-	SignalLow,
 	Activity,
 	Play,
 	Printer,
+	Volume2,
+	Radio,
+	ExternalLink,
 } from "lucide-react";
 
 export const Route = createFileRoute("/hardware")({
@@ -49,20 +50,14 @@ interface MqttLog {
 }
 
 function HardwareTelemetryPage() {
-	const [telemetry, setTelemetry] = useState({
-		isConnected: false,
-		uptime: "0s",
-		lastPing: "-",
-		rssi: -100,
-		isMaintenance: false,
-	});
+	const { isConnected, telemetry, sendCommand, pingHardware, subscribe } =
+		useMqtt();
 
 	const [logs, setLogs] = useState<MqttLog[]>([]);
 	const [testLogs, setTestLogs] = useState<MqttLog[]>([]);
 	const [isRefreshing, setIsRefreshing] = useState(false);
-	const clientRef = useRef<mqtt.MqttClient | null>(null);
+	const logIdRef = useRef(0);
 
-	// Mutasi untuk Test Print
 	const testPrintMutation = useMutation({
 		mutationFn: () => printTest(),
 		onSuccess: (res) => toast.success(res.message),
@@ -70,152 +65,74 @@ function HardwareTelemetryPage() {
 	});
 
 	useEffect(() => {
-		const wsUrl =
-			import.meta.env.VITE_MQTT_WS_URL ||
-			`ws://${window.location.hostname}:9001`;
-		const client = mqtt.connect(wsUrl, {
-			clientId: `web_dashboard_${Math.random().toString(16).slice(2, 8)}`,
-			keepalive: 30,
-		});
+		return subscribe((topic, payload) => {
+			const entry: MqttLog = {
+				id: ++logIdRef.current,
+				time: new Date().toLocaleTimeString("id-ID", { hour12: false }),
+				topic,
+				payload,
+			};
 
-		clientRef.current = client;
-
-		client.on("connect", () => {
-			setTelemetry((prev) => ({ ...prev, isConnected: true }));
-			client.subscribe("swimtimer/telemetry");
-			client.subscribe("swimtimer/evt/#");
-			client.subscribe("swimtimer/cmd/#");
-			client.subscribe("swimtimer/test/#");
-		});
-
-		client.on("message", (topic, message) => {
-			const payloadString = message.toString();
-
-			try {
-				const data = JSON.parse(payloadString);
-
-				// 1. Parsing Telemetri Rutin
-				if (topic === "swimtimer/telemetry") {
-					setTelemetry((prev) => ({
-						...prev,
-						uptime: data.uptime ?? prev.uptime,
-						rssi: data.rssi ?? prev.rssi,
-						isMaintenance: data.is_maintenance ?? prev.isMaintenance, // <-- Update status maintenance
-					}));
-				}
-				// 2. Parsing Balasan PING dari ESP32
-				else if (topic === "swimtimer/evt/pong") {
-					if (data.timestamp) {
-						const latency = Date.now() - data.timestamp;
-						setTelemetry((prev) => ({ ...prev, lastPing: `${latency}ms` }));
-					}
-				}
-				// <-- TANGKAP LOG PENGUJIAN FISIK DI SINI:
-				else if (topic.startsWith("swimtimer/test/")) {
-					setTestLogs((prev) =>
-						[
-							{
-								id: Date.now(),
-								time: new Date().toLocaleTimeString("id-ID", { hour12: false }),
-								topic,
-								payload: payloadString,
-							},
-							...prev,
-						].slice(0, 10),
-					); // Simpan 10 log test terakhir
-				}
-			} catch (error) {
-				console.error("Gagal parse MQTT JSON:", error);
+			if (topic.startsWith("swimtimer/test/")) {
+				setTestLogs((prev) => [entry, ...prev].slice(0, 10));
 			}
 
-			// Tambahkan ke Log UI
-			setLogs((prevLogs) => {
-				const newLog: MqttLog = {
-					id: Date.now(),
-					time: new Date().toLocaleTimeString("id-ID", { hour12: false }),
-					topic: topic,
-					payload: payloadString,
-				};
-				return [newLog, ...prevLogs].slice(0, 15);
-			});
+			setLogs((prev) => [entry, ...prev].slice(0, 15));
 		});
-
-		client.on("offline", () => {
-			setTelemetry((prev) => ({ ...prev, isConnected: false }));
-		});
-
-		client.on("error", (err) => {
-			console.error("MQTT WS Error:", err);
-			client.end();
-		});
-
-		return () => {
-			if (clientRef.current) clientRef.current.end();
-		};
-	}, []);
-
-	const getSignalStatus = (rssi: number) => {
-		if (rssi >= -55)
-			return {
-				icon: <SignalHigh className="w-4 h-4 text-green-500" />,
-				text: "Sangat Baik",
-				color: "bg-green-500",
-			};
-		if (rssi >= -70)
-			return {
-				icon: <SignalMedium className="w-4 h-4 text-blue-500" />,
-				text: "Baik",
-				color: "bg-blue-500",
-			};
-		if (rssi >= -85)
-			return {
-				icon: <SignalLow className="w-4 h-4 text-yellow-500" />,
-				text: "Lemah",
-				color: "bg-yellow-500",
-			};
-		return {
-			icon: <Signal className="w-4 h-4 text-red-500" />,
-			text: "Buruk",
-			color: "bg-red-500",
-		};
-	};
+	}, [subscribe]);
 
 	const handleManualPing = () => {
-		if (!clientRef.current || !telemetry.isConnected) return;
+		if (!pingHardware()) return;
 		setIsRefreshing(true);
-		// Kirim stempel waktu saat ini ke ESP32
-		clientRef.current.publish(
-			"swimtimer/cmd/ping",
-			JSON.stringify({ timestamp: Date.now() }),
-		);
 		setTimeout(() => setIsRefreshing(false), 500);
 	};
 
-	const toggleMaintenanceMode = (checked: boolean) => {
-		if (!clientRef.current || !telemetry.isConnected) return;
-
-		const command = checked ? "MAINTENANCE_ON" : "MAINTENANCE_OFF";
-		clientRef.current.publish(
-			"swimtimer/cmd/control",
-			JSON.stringify({ command }),
-		);
-
-		if (!checked) setTestLogs([]); // Bersihkan log jika dimatikan
+	const handleTestAudio = () => {
+		if (sendCommand("TEST_AUDIO")) {
+			toast.info("Perintah TEST_AUDIO dikirim ke ESP32.");
+		} else {
+			toast.error("Broker MQTT tidak terhubung.");
+		}
 	};
+
+	const toggleMaintenanceMode = (checked: boolean) => {
+		const command = checked ? "MAINTENANCE_ON" : "MAINTENANCE_OFF";
+		if (sendCommand(command) && !checked) {
+			setTestLogs([]);
+		}
+	};
+
+	const stateBadgeVariant =
+		telemetry.currentState === "RUNNING"
+			? "default"
+			: telemetry.currentState === "READY"
+				? "secondary"
+				: "outline";
+
+	const hasValidIp =
+		telemetry.ip && telemetry.ip !== "-" && telemetry.ip !== "0.0.0.0";
 
 	return (
 		<div className="container mx-auto p-6 max-w-6xl space-y-6">
 			<div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
 				<div>
 					<h1 className="text-3xl font-bold tracking-tight">
-						Status Perangkat (Live)
+						Status Perangkat
 					</h1>
 					<p className="text-muted-foreground mt-1">
-						Terhubung langsung ke ESP32 via MQTT WebSockets.
+						Periksa status koneksi alat dengan server timing.
 					</p>
 				</div>
-				<div className="flex gap-2">
-					{/* TOMBOL TEST PRINT */}
+				<div className="flex flex-wrap gap-2">
+					<Button
+						variant="secondary"
+						onClick={handleTestAudio}
+						disabled={!isConnected || telemetry.currentState === "RUNNING"}
+					>
+						<Volume2 className="mr-2 h-4 w-4" />
+						Test Audio
+					</Button>
+
 					<Button
 						variant="secondary"
 						onClick={() => testPrintMutation.mutate()}
@@ -225,11 +142,10 @@ function HardwareTelemetryPage() {
 						{testPrintMutation.isPending ? "Mencetak..." : "Test Print"}
 					</Button>
 
-					{/* TOMBOL PING PERANGKAT */}
 					<Button
 						variant="outline"
 						onClick={handleManualPing}
-						disabled={isRefreshing || !telemetry.isConnected}
+						disabled={isRefreshing || !isConnected}
 					>
 						<RefreshCw
 							className={`mr-2 h-4 w-4 ${isRefreshing ? "animate-spin" : ""}`}
@@ -245,16 +161,19 @@ function HardwareTelemetryPage() {
 						<CardTitle className="text-sm font-medium text-muted-foreground">
 							Koneksi Broker (WS)
 						</CardTitle>
-						<Wifi
-							className={`h-4 w-4 ${telemetry.isConnected ? "text-green-500" : "text-red-500"}`}
+						<Radio
+							className={`h-4 w-4 ${isConnected ? "text-green-500" : "text-red-500"}`}
 						/>
 					</CardHeader>
 					<CardContent>
 						<div className="text-2xl font-bold">
-							{telemetry.isConnected ? "Terhubung" : "Terputus"}
+							{isConnected ? "Terhubung" : "Terputus"}
 						</div>
 						<p className="text-xs text-muted-foreground mt-1">
-							Latency: {telemetry.lastPing}
+							Latency:{" "}
+							{telemetry.lastPingMs !== null
+								? `${telemetry.lastPingMs}ms`
+								: "-"}
 						</p>
 					</CardContent>
 				</Card>
@@ -262,29 +181,29 @@ function HardwareTelemetryPage() {
 				<Card>
 					<CardHeader className="flex flex-row items-center justify-between pb-2">
 						<CardTitle className="text-sm font-medium text-muted-foreground">
-							Sinyal Wi-Fi (ESP32)
+							Ethernet (W5500)
 						</CardTitle>
-						{getSignalStatus(telemetry.rssi).icon}
+						<Cable
+							className={`h-4 w-4 ${telemetry.ethLink ? "text-green-500" : "text-red-500"}`}
+						/>
 					</CardHeader>
 					<CardContent>
 						<div className="text-2xl font-bold">
-							{telemetry.rssi}{" "}
-							<span className="text-sm font-normal text-muted-foreground">
-								dBm
-							</span>
+							{telemetry.ethLink ? "Link UP" : "Link DOWN"} <WatchdogBadge />
 						</div>
-						<div className="flex items-center gap-2 mt-2">
-							<div className="h-2 w-[85%] bg-secondary rounded-full overflow-hidden">
-								<div
-									className={`h-full ${getSignalStatus(telemetry.rssi).color} transition-all duration-500`}
-									style={{
-										width: `${Math.max(0, 100 - Math.abs(telemetry.rssi + 30))}%`,
-									}}
-								/>
-							</div>
-							<span className="text-xs text-muted-foreground font-mono">
-								{getSignalStatus(telemetry.rssi).text}
-							</span>
+						<div className="text-xs text-muted-foreground mt-1 font-mono flex items-center gap-1.5">
+							<span>IP: {telemetry.ip}</span>
+							{hasValidIp && (
+								<a
+									href={`http://${telemetry.ip}`}
+									target="_blank"
+									rel="noreferrer"
+									className="text-blue-600 hover:underline inline-flex items-center gap-0.5"
+									title="Buka halaman konfigurasi ESP32"
+								>
+									Config <ExternalLink className="h-3 w-3" />
+								</a>
+							)}
 						</div>
 					</CardContent>
 				</Card>
@@ -292,14 +211,21 @@ function HardwareTelemetryPage() {
 				<Card>
 					<CardHeader className="flex flex-row items-center justify-between pb-2">
 						<CardTitle className="text-sm font-medium text-muted-foreground">
-							Sistem ESP32
+							State ESP32
 						</CardTitle>
 						<Cpu className="h-4 w-4 text-blue-500" />
 					</CardHeader>
 					<CardContent>
-						<div className="text-2xl font-bold">{telemetry.uptime}</div>
+						<div className="flex items-center gap-2">
+							<span className="text-2xl font-bold font-mono">
+								{telemetry.currentState}
+							</span>
+							<Badge variant={stateBadgeVariant}>
+								{telemetry.isMaintenance ? "TEST" : "LIVE"}
+							</Badge>
+						</div>
 						<p className="text-xs text-muted-foreground mt-1">
-							Waktu aktif sejak reboot terakhir
+							Mode: {telemetry.isMaintenance ? "Maintenance Aktif" : "Normal"}
 						</p>
 					</CardContent>
 				</Card>
@@ -329,7 +255,7 @@ function HardwareTelemetryPage() {
 						<Switch
 							checked={telemetry.isMaintenance}
 							onCheckedChange={toggleMaintenanceMode}
-							disabled={!telemetry.isConnected}
+							disabled={!isConnected}
 						/>
 					</div>
 				</CardHeader>

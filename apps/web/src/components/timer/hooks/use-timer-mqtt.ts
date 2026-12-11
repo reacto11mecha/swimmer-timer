@@ -1,6 +1,6 @@
 // apps/web/src/components/timer/hooks/use-timer-mqtt.ts
 import { useEffect, useRef } from "react";
-import mqtt from "mqtt";
+import { MQTT_TOPICS, useMqtt } from "@/integrations/mqtt/mqtt-provider";
 import type { Lane } from "../types";
 
 interface Options {
@@ -18,55 +18,38 @@ export function useTimerMqtt({
 	onStop,
 	onFinish,
 }: Options) {
-	// Pakai ref untuk callback supaya koneksi MQTT tidak re-subscribe
-	// setiap kali handler berubah karena re-render.
+	const { subscribe } = useMqtt();
+
 	const callbacksRef = useRef({ onStart, onLap, onStop, onFinish });
 	callbacksRef.current = { onStart, onLap, onStop, onFinish };
 
 	useEffect(() => {
-		const wsUrl = import.meta.env.VITE_MQTT_WS_URL || "ws://localhost:9001";
-		const client = mqtt.connect(wsUrl, {
-			clientId: `dashboard_${Math.random().toString(16).slice(2, 8)}`,
-		});
-
-		client.on("connect", () => {
-			client.subscribe("swimtimer/evt/start");
-			client.subscribe("swimtimer/evt/lap");
-			client.subscribe("swimtimer/cmd/control");
-			client.subscribe("swimtimer/evt/race/finish");
-		});
-
-		client.on("message", (topic, message) => {
+		return subscribe((topic, raw) => {
 			try {
-				const raw = message.toString();
 				const cb = callbacksRef.current;
 
-				if (topic === "swimtimer/evt/start") {
+				if (topic === MQTT_TOPICS.EVT_START) {
 					cb.onStart();
-				} else if (topic === "swimtimer/evt/lap") {
+				} else if (topic === MQTT_TOPICS.EVT_LAP) {
 					const data = JSON.parse(raw);
-					if (data.lane && data.elapsed_ms) {
+					if (data.lane && data.elapsed_ms !== undefined) {
 						const athlete = lanesRef.current.find(
 							(l) => l.laneNumber === data.lane,
 						);
 						const athleteName = athlete?.athleteName || "Peserta";
 						cb.onLap(data.lane, data.elapsed_ms, athleteName);
 					}
-				} else if (topic === "swimtimer/cmd/control") {
+				} else if (topic === MQTT_TOPICS.CMD_CONTROL) {
 					const payload = JSON.parse(raw);
 					if (payload.command === "STOP") {
 						cb.onStop();
 					}
-				} else if (topic === "swimtimer/evt/race/finish") {
+				} else if (topic === MQTT_TOPICS.EVT_RACE_FINISH) {
 					cb.onFinish();
 				}
 			} catch (err) {
 				console.warn("Gagal memproses pesan MQTT:", err);
 			}
 		});
-
-		return () => {
-			client.end();
-		};
-	}, [lanesRef]);
+	}, [subscribe, lanesRef]);
 }
