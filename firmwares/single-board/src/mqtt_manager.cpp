@@ -9,7 +9,6 @@ extern volatile RaceState currentState;
 extern volatile int64_t startTimeUs;
 extern volatile uint32_t stoppedElapsedMs;
 extern volatile bool isMaintenanceMode;
-extern volatile bool flagPlaySound;
 extern volatile bool flagStartMqtt;
 extern volatile bool cachedWifiConnected;
 extern volatile bool cachedMqttConnected;
@@ -54,10 +53,6 @@ void mqtt_callback(char *topic, byte *payload, unsigned int length) {
             currentState = STATE_READY;
             startTimeUs = 0;
             stoppedElapsedMs = 0;
-        } else if (strcmp(cmd, "TEST_AUDIO") == 0) {
-            if (currentState != STATE_RUNNING) {
-                flagPlaySound = true;
-            }
         }
     } else if (strcmp(topic, TOPIC_CMD_PING) == 0) {
         JsonDocument replyDoc;
@@ -70,7 +65,7 @@ void mqtt_callback(char *topic, byte *payload, unsigned int length) {
 
 void mqtt_init() {
     WiFi.mode(WIFI_STA);
-    WiFi.setSleep(false);         // Matikan modem sleep agar latensi & koneksi stabil
+    WiFi.setSleep(false);
     WiFi.setAutoReconnect(true);
     WiFi.begin(WIFI_SSID, WIFI_PASS);
     lastWifiAttempt = millis();
@@ -91,7 +86,6 @@ void mqtt_maintain_connection() {
         cachedMqttConnected = false;
         if (now - lastWifiAttempt >= 5000) {
             lastWifiAttempt = now;
-            Serial.println("[WIFI] Reconnecting...");
             WiFi.disconnect();
             WiFi.begin(WIFI_SSID, WIFI_PASS);
         }
@@ -102,9 +96,7 @@ void mqtt_maintain_connection() {
         cachedMqttConnected = false;
         if (now - lastMqttAttempt >= 2000) {
             lastMqttAttempt = now;
-            Serial.println("[MQTT] Connecting...");
             if (mqttClient.connect(MQTT_CLIENT_ID)) {
-                Serial.println("[MQTT] Connected!");
                 mqttClient.subscribe(TOPIC_CMD_SETUP);
                 mqttClient.subscribe(TOPIC_CMD_CONTROL);
                 mqttClient.subscribe(TOPIC_CMD_PING);

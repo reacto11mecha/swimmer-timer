@@ -4,17 +4,16 @@
 #include <Arduino.h>
 
 // --- PIN DEFINITIONS ---
-const uint8_t NUM_LANES = 10;
+const uint8_t NUM_LANES = 9;
 const uint8_t PIN_STARTER = 4;
-const uint8_t PIN_LANES[NUM_LANES] = {13, 14, 27, 26, 25, 33, 32, 18, 19, 23};
+const uint8_t PIN_LANES[NUM_LANES] = {13, 14, 27, 26, 25, 33, 32, 18, 19};
+// Jika butuh lane 10 (pastikan kabel PCM di pin 23 sudah dicabut):
+// const uint8_t NUM_LANES = 10;
+// const uint8_t PIN_LANES[NUM_LANES] = {13, 14, 27, 26, 25, 33, 32, 18, 19, 23};
 
 // I2C untuk OLED & RTC
 const uint8_t I2C_SDA = 21;
 const uint8_t I2C_SCL = 22;
-
-// UART2 untuk DFPlayer
-const uint8_t DFPLAYER_RX = 16;
-const uint8_t DFPLAYER_TX = 17;
 
 // --- MQTT TOPICS ---
 #define TOPIC_CMD_SETUP   "swimtimer/cmd/setup"

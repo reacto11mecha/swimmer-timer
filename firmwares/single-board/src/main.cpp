@@ -18,9 +18,7 @@ volatile RaceState currentState = STATE_READY;
 volatile int64_t startTimeUs = 0;
 volatile uint32_t stoppedElapsedMs = 0;
 volatile bool isMaintenanceMode = false;
-
 volatile bool flagStartMqtt = false;
-volatile bool flagPlaySound = false;
 
 volatile bool cachedWifiConnected = false;
 volatile bool cachedMqttConnected = false;
@@ -40,13 +38,12 @@ void IRAM_ATTR starter_isr() {
             stoppedElapsedMs = 0;
             currentState = STATE_RUNNING;
             last_starter_time = now;
-            flagPlaySound = true; // Selalu bunyikan audio, bebas dari status WiFi/MQTT
             flagStartMqtt = true;
         }
     }
 }
 
-// ISR Lane 1-10
+// ISR Lane 1-9
 void IRAM_ATTR lane_isr(void *arg) {
     if (currentState != STATE_RUNNING) return;
     int64_t lapTimeUs = esp_timer_get_time();
@@ -87,7 +84,7 @@ void TaskNetwork(void *pvParameters) {
         mqtt_maintain_connection();
 
         if (mqttClient.connected()) {
-            // 1. Prioritaskan Event Start agar selalu sampai sebelum Lap
+            // 1. Prioritaskan Event Start
             if (flagStartMqtt) {
                 JsonDocument doc;
                 doc["status"] = "STARTED";
@@ -99,7 +96,7 @@ void TaskNetwork(void *pvParameters) {
                 }
             }
 
-            // 2. Kirim Event Lap (Peek dulu, baru hapus dari queue jika publish berhasil)
+            // 2. Kirim Event Lap (hapus dari queue hanya jika publish berhasil)
             if (xQueuePeek(lapQueue, &pendingEvent, 0) == pdPASS) {
                 JsonDocument doc;
                 doc["lane"] = pendingEvent.lane_number;
@@ -112,7 +109,7 @@ void TaskNetwork(void *pvParameters) {
                 }
             }
 
-            // 3. Kirim Telemetri tiap 3 detik
+            // 3. Telemetri tiap 3 detik
             uint32_t now = millis();
             if (now - lastTelemetryTime >= 3000) {
                 lastTelemetryTime = now;
@@ -138,17 +135,26 @@ void TaskHardware(void *pvParameters) {
     for (;;) {
         esp_task_wdt_reset();
         hardware_loop();
-        vTaskDelay(pdMS_TO_TICKS(10)); // Polling 10ms agar trigger audio cepat
+        vTaskDelay(pdMS_TO_TICKS(100));
     }
 }
 
 void setup() {
     Serial.begin(115200);
     delay(150);
-    Serial.printf("\n[SYS] Booting SwimTimer v3-robust (reset reason: %d)\n", esp_reset_reason());
+    Serial.printf("\n[SYS] Booting SwimTimer v3-no-audio (reset reason: %d)\n", esp_reset_reason());
 
     lapQueue = xQueueCreate(40, sizeof(LapEvent));
 
+    esp_task_wdt_init(WDT_TIMEOUT_SEC, true);
+
+    // Core 1: OLED/RTC
+    xTaskCreatePinnedToCore(TaskHardware, "HardwareTask", 4096, NULL, 1, NULL, 1);
+
+    // Core 0: WiFi & MQTT
+    xTaskCreatePinnedToCore(TaskNetwork, "NetworkTask", 6144, NULL, 1, NULL, 0);
+
+    // Pasang interrupt setelah task & queue siap
     pinMode(PIN_STARTER, INPUT_PULLUP);
     attachInterrupt(digitalPinToInterrupt(PIN_STARTER), starter_isr, FALLING);
 
@@ -156,11 +162,6 @@ void setup() {
         pinMode(PIN_LANES[i], INPUT_PULLUP);
         attachInterruptArg(digitalPinToInterrupt(PIN_LANES[i]), lane_isr, (void *)(uintptr_t)(i + 1), FALLING);
     }
-
-    esp_task_wdt_init(WDT_TIMEOUT_SEC, true);
-
-    xTaskCreatePinnedToCore(TaskNetwork, "NetworkTask", 6144, NULL, 1, NULL, 0);
-    xTaskCreatePinnedToCore(TaskHardware, "HardwareTask", 4096, NULL, 2, NULL, 1);
 }
 
 void loop() {
