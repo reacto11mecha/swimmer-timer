@@ -1,0 +1,13 @@
+{
+  "lsp": {
+    "clangd": {
+      "binary": {
+        "arguments": [
+          "--background-index",
+          "--header-insertion=never",
+          "--query-driver=**/*xtensa-esp32*-elf-g++*,**/*xtensa-esp32*-elf-gcc*,**/*arm-none-eabi-g++*,**/*arm-none-eabi-gcc*,**/*avr-g++*,**/*avr-gcc*"
+        ]
+      }
+    }
+  }
+}
