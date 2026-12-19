@@ -19,15 +19,17 @@ volatile int64_t startTimeUs = 0;
 volatile uint32_t stoppedElapsedMs = 0;
 volatile bool isMaintenanceMode = false;
 volatile bool flagStartMqtt = false;
+volatile bool flagPlaySound = false;
 
 volatile bool cachedWifiConnected = false;
 volatile bool cachedMqttConnected = false;
 
 const int64_t DEBOUNCE_STARTER_US = 1000000LL; // 1 detik
 const int64_t DEBOUNCE_LANE_US    = 3000000LL; // 3 detik
+const int64_t MIN_LAP_LOCKOUT_US  = 5000000LL; // 5 detik safety lockout awal
 const uint32_t WDT_TIMEOUT_SEC    = 10;
 
-// ISR Starter (Pin 4)
+// ISR Starter (VP / GPIO 36)
 void IRAM_ATTR starter_isr() {
     static int64_t last_starter_time = 0;
     int64_t now = esp_timer_get_time();
@@ -38,15 +40,21 @@ void IRAM_ATTR starter_isr() {
             stoppedElapsedMs = 0;
             currentState = STATE_RUNNING;
             last_starter_time = now;
+            flagPlaySound = true;
             flagStartMqtt = true;
         }
     }
 }
 
-// ISR Lane 1-9
+// ISR Lane 1-16
 void IRAM_ATTR lane_isr(void *arg) {
     if (currentState != STATE_RUNNING) return;
     int64_t lapTimeUs = esp_timer_get_time();
+    int64_t diffUs = lapTimeUs - startTimeUs;
+
+    // Abaikan tombol jika waktu masih <= 5 detik (kecuali saat Maintenance Mode)
+    if (!isMaintenanceMode && diffUs <= MIN_LAP_LOCKOUT_US) return;
+
     uint8_t lane = (uint8_t)(uintptr_t)arg;
     if (lane < 1 || lane > NUM_LANES) return;
 
@@ -55,7 +63,6 @@ void IRAM_ATTR lane_isr(void *arg) {
     if (lapTimeUs - last_lap_time[lane - 1] > DEBOUNCE_LANE_US) {
         if (digitalRead(PIN_LANES[lane - 1]) == LOW) {
             last_lap_time[lane - 1] = lapTimeUs;
-            int64_t diffUs = lapTimeUs - startTimeUs;
 
             LapEvent event;
             event.lane_number = lane;
@@ -135,31 +142,31 @@ void TaskHardware(void *pvParameters) {
     for (;;) {
         esp_task_wdt_reset();
         hardware_loop();
-        vTaskDelay(pdMS_TO_TICKS(100));
+        vTaskDelay(pdMS_TO_TICKS(10)); // Polling 10ms agar trigger DFPlayer cepat
     }
 }
 
 void setup() {
     Serial.begin(115200);
     delay(150);
-    Serial.printf("\n[SYS] Booting SwimTimer v3-no-audio (reset reason: %d)\n", esp_reset_reason());
+    Serial.printf("\n[SYS] Booting SwimTimer 16-Lane DFPlayer (reset reason: %d)\n", esp_reset_reason());
 
-    lapQueue = xQueueCreate(40, sizeof(LapEvent));
+    lapQueue = xQueueCreate(64, sizeof(LapEvent));
 
     esp_task_wdt_init(WDT_TIMEOUT_SEC, true);
 
-    // Core 1: OLED/RTC
-    xTaskCreatePinnedToCore(TaskHardware, "HardwareTask", 4096, NULL, 1, NULL, 1);
+    // Core 1: DFPlayer (prioritas 2)
+    xTaskCreatePinnedToCore(TaskHardware, "HardwareTask", 4096, NULL, 2, NULL, 1);
 
     // Core 0: WiFi & MQTT
     xTaskCreatePinnedToCore(TaskNetwork, "NetworkTask", 6144, NULL, 1, NULL, 0);
 
-    // Pasang interrupt setelah task & queue siap
-    pinMode(PIN_STARTER, INPUT_PULLUP);
+    // Pasang interrupt setelah task & queue siap (mode INPUT, pull-up dari optocoupler)
+    pinMode(PIN_STARTER, INPUT);
     attachInterrupt(digitalPinToInterrupt(PIN_STARTER), starter_isr, FALLING);
 
     for (int i = 0; i < NUM_LANES; i++) {
-        pinMode(PIN_LANES[i], INPUT_PULLUP);
+        pinMode(PIN_LANES[i], INPUT);
         attachInterruptArg(digitalPinToInterrupt(PIN_LANES[i]), lane_isr, (void *)(uintptr_t)(i + 1), FALLING);
     }
 }

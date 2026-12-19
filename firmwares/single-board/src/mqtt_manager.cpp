@@ -5,6 +5,7 @@
 #include <ArduinoJson.h>
 #include "config.h"
 
+extern volatile bool flagPlaySound;
 extern volatile RaceState currentState;
 extern volatile int64_t startTimeUs;
 extern volatile uint32_t stoppedElapsedMs;
@@ -53,6 +54,10 @@ void mqtt_callback(char *topic, byte *payload, unsigned int length) {
             currentState = STATE_READY;
             startTimeUs = 0;
             stoppedElapsedMs = 0;
+        } else if (strcmp(cmd, "TEST_AUDIO") == 0) {
+            if (currentState != STATE_RUNNING) {
+                flagPlaySound = true;
+            }
         }
     } else if (strcmp(topic, TOPIC_CMD_PING) == 0) {
         JsonDocument replyDoc;
